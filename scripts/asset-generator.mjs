@@ -1,11 +1,12 @@
 /**
  * Asset Generator for STA Tactical Campaign
  *
- * Rolls on configured rollable tables to generate a tactical campaign Asset.
- * Step 1: Roll on the Asset Type table to determine which sub-table to use.
- * Step 2: Roll on the sub-table, which returns the UUID of an asset actor.
+ * Rolls 1d20 to choose an asset type, then rolls the configured sub-table
+ * to select an asset actor.
  * The resolved actor is posted to chat for easy reference.
  */
+
+import { RollTableManagerService } from "./apps/roll-table-manager-service.mjs";
 
 const MODULE_ID = "sta-tactical-campaign";
 
@@ -168,59 +169,54 @@ export class AssetGenerator {
   // --------------------------------------------------------------------------
 
   /**
-   * Generate an Asset by rolling on the configured tables.
-   * First rolls the Asset Type table, then rolls the matching sub-table.
+   * Generate an Asset using the campaign's random type rule and sub-table.
    *
    * @returns {Promise<{typeResult: object, subResult: object, subTableKey: string, actor: Actor|null}|null>}
    */
   static async generate() {
-    const tables = this.getTableSettings();
-
-    // Step 1 – Roll on the Asset Type table
-    const typeResult = await this.rollOnTable(
-      tables.assetType,
-      game.i18n.localize("STA_TC.Asset.Generator.TypeTableName"),
-    );
-    if (!typeResult) {
-      ui.notifications.error(
-        game.i18n.localize("STA_TC.Asset.Generator.TypeRollFailed"),
-      );
-      return null;
+    const roll = await new Roll("1d20").evaluate();
+    let subTableKey;
+    if (roll.total >= 11 && roll.total <= 15) {
+      const tracker = await RollTableManagerService.getTracker();
+      if (Array.isArray(tracker?.system?.characterAssets)) {
+        subTableKey = this.getRandomType(
+          roll.total,
+          tracker.system.characterAssets.length,
+        );
+      } else {
+        subTableKey = await this._promptConditionalType();
+        if (!subTableKey) return null;
+      }
+    } else {
+      subTableKey = this.getRandomType(roll.total, 0);
     }
+    return this.generateForType(subTableKey, roll.total);
+  }
 
-    // Determine which sub-table to use (keyword match, with GM prompt for conditionals)
-    const typeName = typeResult.name.toUpperCase().trim();
-    const subTableKey = await this._resolveTypeKey(typeName);
-
-    if (!subTableKey) {
-      ui.notifications.warn(
-        game.i18n.format("STA_TC.Asset.Generator.UnknownType", {
-          type: typeName,
-        }),
-      );
-      await ChatMessage.create({
-        content: this._buildFallbackHtml(typeResult),
-        speaker: {
-          alias: game.i18n.localize("STA_TC.Asset.Generator.SpeakerAlias"),
-        },
-        whisper: [game.user.id],
-      });
-      return null;
-    }
-
-    return this._generateFromSubTableKey(subTableKey, typeResult);
+  /**
+   * Choose a random asset type using the campaign's 1d20 rule.
+   * @param {number} rollTotal
+   * @param {number} characterCount
+   * @returns {"character"|"ship"|"resource"}
+   */
+  static getRandomType(rollTotal, characterCount) {
+    if (rollTotal <= 5) return "resource";
+    if (rollTotal <= 10) return "ship";
+    if (rollTotal <= 15) return characterCount <= 2 ? "character" : "ship";
+    return "character";
   }
 
   /**
    * Generate an Asset of a specific type, skipping the type-table roll.
    * @param {"character"|"ship"|"resource"} subTableKey
+   * @param {number|string} [typeRoll] The roll that selected the type, if any.
    * @returns {Promise<{typeResult: object, subResult: object, subTableKey: string, actor: Actor|null}|null>}
    */
-  static async generateForType(subTableKey) {
+  static async generateForType(subTableKey, typeRoll = "—") {
     // Build a synthetic typeResult so the HTML builders still work
     const config = TYPE_CONFIG[subTableKey];
     const typeResult = {
-      roll: "—",
+      roll: typeRoll,
       name: game.i18n.localize(config.nameKey),
       documentUuid: "",
       description: "",

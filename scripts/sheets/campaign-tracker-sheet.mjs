@@ -2214,20 +2214,9 @@ export class CampaignTrackerSheet extends HandlebarsApplicationMixin(
   }
 
   static async _onCreateRandomAsset(event, target) {
-    // Roll 1d20 to determine asset type per the campaign rules:
-    // 1–5: Resource, 6–10: Ship, 11–15: Character if ≤2 Character assets else Ship, 16–20: Character
     const roll = await new Roll("1d20").evaluate();
-    let typeChoice;
-    if (roll.total <= 5) {
-      typeChoice = "resource";
-    } else if (roll.total <= 10) {
-      typeChoice = "ship";
-    } else if (roll.total <= 15) {
-      const characterCount = (this.actor.system.characterAssets || []).length;
-      typeChoice = characterCount <= 2 ? "character" : "ship";
-    } else {
-      typeChoice = "character";
-    }
+    const characterCount = (this.actor.system.characterAssets || []).length;
+    const typeChoice = AssetGenerator.getRandomType(roll.total, characterCount);
 
     const result = await AssetGenerator.generateForType(typeChoice);
     if (!result?.actor) return;
